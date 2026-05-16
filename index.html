@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
+<title>GaitDigit — Digitalizar laudo transverso</title>
+<script>
+  // PDF.js loader (lazy, com fallback se offline)
+  window.pdfJsReady = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+    s.onload = () => {
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        resolve();
+      } else { reject(new Error("PDF.js não inicializou")); }
+    };
+    s.onerror = () => reject(new Error("PDF.js não carregou (offline?)"));
+    document.head.appendChild(s);
+  });
+</script>
+<style>
+  :root {
+    --blue: #185FA5;
+    --red: #A32D2D;
+    --gray: #888780;
+    --bg: #f5f5f5;
+    --card: #fff;
+    --border: #ddd;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    color: #222; background: var(--bg); font-size: 15px;
+    -webkit-text-size-adjust: 100%;
+  }
+  header.app {
+    background: #222; color: #fff; padding: 10px 14px;
+    display: flex; justify-content: space-between; align-items: center;
+    position: sticky; top: 0; z-index: 50;
+  }
+  header.app h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .3px; }
+  header.app button {
+    background: #444; color: #fff; border: none; padding: 6px 10px;
+    border-radius: 4px; font-size: 13px; cursor: pointer;
+  }
+  main { padding: 14px; max-width: 920px; margin: 0 auto; }
+  .step { display: none; }
+  .step.active { display: block; }
+
+  /* ---------- Step 1: load image ---------- */
+  .load-card {
+    background: var(--card); border-radius: 8px; padding: 22px;
+    text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  }
+  .load-card h2 { margin: 0 0 8px; font-size: 18px; }
+  .load-card p { margin: 0 0 18px; color: #666; font-size: 14px; line-height: 1.4; }
+  .file-btn {
+    display: inline-block; background: var(--blue); color: #fff;
+    padding: 14px 22px; border-radius: 6px; font-weight: 600; cursor: pointer;
+    font-size: 15px;
+  }
+  .file-btn input { display: none; }
+  .load-hint-small { margin-top: 12px; font-size: 12px; color: #888; }
+
+  /* ---------- PDF page picker ---------- */
+  .pdf-hint {
+    color: #444; font-size: 14px; margin: 0 0 12px;
+  }
+  .pdf-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+  .pdf-page-card {
+    background: var(--card); border: 2px solid var(--border); border-radius: 6px;
+    padding: 6px; cursor: pointer; text-align: center;
+    transition: border-color .1s, transform .05s;
+  }
+  .pdf-page-card:hover { border-color: var(--blue); }
+  .pdf-page-card:active { transform: scale(.98); }
+  .pdf-page-card canvas {
+    width: 100%; height: auto; display: block;
+    background: #f8f8f8; border: 1px solid #eee;
+    aspect-ratio: 1 / 1.41;
+  }
+  .pdf-page-card span {
+    display: block; margin-top: 4px; font-size: 12px; color: #444; font-weight: 600;
+  }
+  .pdf-render-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.5); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; z-index: 100;
+  }
+
+  /* ---------- Step 2: per-plot UI ---------- */
+  .plot-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px;
+  }
+  .plot-header h2 { margin: 0; font-size: 16px; font-weight: 700; }
+  .plot-progress { font-size: 12px; color: #666; }
+
+  .instruction-bar {
+    background: #fff8d8; border: 1px solid #e8d98a; color: #5a4d10;
+    padding: 10px 12px; border-radius: 6px; font-size: 14px;
+    margin-bottom: 10px; line-height: 1.35;
+  }
+  .instruction-bar strong { color: #2d2607; }
+
+  .image-wrap {
+    position: relative; background: #eee; border: 1px solid var(--border);
+    border-radius: 6px; overflow: auto; max-height: 65vh; margin-bottom: 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .image-wrap.image-fit img { display: block; max-width: 100%; height: auto; }
+  .image-wrap img { display: block; user-select: none; -webkit-user-drag: none; touch-action: manipulation; }
+  .image-wrap svg.overlay {
+    position: absolute; top: 0; left: 0; pointer-events: none;
+  }
+
+  .controls {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 6px;
+  }
+  .controls button {
+    border: 1px solid var(--border); background: #fff; padding: 8px 12px;
+    border-radius: 5px; font-size: 14px; cursor: pointer; min-height: 40px;
+  }
+  .controls button.primary {
+    background: var(--blue); color: #fff; border-color: var(--blue);
+    font-weight: 600;
+  }
+  .controls button:disabled { opacity: .5; cursor: not-allowed; }
+  .controls button.danger { color: var(--red); }
+  .controls .grow { flex: 1; }
+  .zoom-controls { display: flex; gap: 4px; }
+  .zoom-controls button { padding: 8px 10px; min-width: 38px; }
+
+  .y-inputs {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 6px; padding: 12px; margin-top: 6px;
+  }
+  .y-inputs .row {
+    display: flex; gap: 10px; align-items: center; margin-bottom: 8px;
+  }
+  .y-inputs .row:last-child { margin-bottom: 0; }
+  .y-inputs label { flex: 1; font-size: 14px; }
+  .y-inputs input[type="number"] {
+    width: 90px; padding: 8px; font-size: 15px; border: 1px solid var(--border);
+    border-radius: 4px; -moz-appearance: textfield;
+  }
+  .y-inputs .presets {
+    display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
+  }
+  .y-inputs .presets button {
+    background: #eef3fa; border: 1px solid #bcd; padding: 6px 10px;
+    border-radius: 4px; font-size: 13px; cursor: pointer;
+  }
+
+  /* ---------- Step 3: report preview ---------- */
+  .report-actions {
+    display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .report-actions button {
+    padding: 10px 16px; border-radius: 5px; border: 1px solid var(--border);
+    background: #fff; cursor: pointer; font-size: 14px; min-height: 40px;
+  }
+  .report-actions button.primary {
+    background: var(--blue); color: #fff; border-color: var(--blue);
+    font-weight: 600;
+  }
+
+  /* ---------- Report layout (printable A4) ---------- */
+  @page { size: A4 portrait; margin: 1.5cm; }
+  .report {
+    background: var(--card); max-width: 18cm; margin: 0 auto;
+    padding: 1cm; box-shadow: 0 2px 8px rgba(0,0,0,.08); border-radius: 6px;
+  }
+  @media print {
+    body { background: #fff; }
+    header.app, .report-actions, .step:not(#step-report) { display: none !important; }
+    main { padding: 0; max-width: none; }
+    #step-report.active { display: block !important; }
+    .report { box-shadow: none; margin: 0; max-width: none; padding: 0; border-radius: 0; }
+  }
+  .report .rhead {
+    display: flex; justify-content: space-between; align-items: baseline;
+    border-bottom: 1px solid #ccc; padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .report .rhead h1 { margin: 0; font-size: 16pt; font-weight: 700; }
+  .report .rhead .date { font-size: 9pt; color: #888; }
+  .report .legend {
+    display: flex; justify-content: center; gap: 32px;
+    margin: 12px 0 4px 0; font-size: 10pt;
+  }
+  .report .legend .item { display: flex; align-items: center; gap: 6px; }
+  .report .legend .swatch { width: 12px; height: 12px; display: inline-block; }
+  .report .subtitle {
+    text-align: center; font-style: italic; font-size: 9pt;
+    color: #888; margin-bottom: 8px;
+  }
+  .report .sticks {
+    display: flex; justify-content: center;
+    margin: 10px 0 18px 0;
+  }
+  .report .stick-cell { text-align: center; max-width: 9cm; width: 100%; }
+  .report .stick-cell h3 { margin: 0 0 4px 0; font-size: 11pt; font-weight: 700; }
+  .report .stick-cell svg { width: 100%; height: auto; max-height: 8cm; }
+  .report h2.tt { font-size: 11pt; font-weight: 700; margin: 6px 0 8px 0; }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.rot { width: 100%; min-width: 320px; border-collapse: collapse; font-size: 10pt; }
+  table.rot th, table.rot td {
+    border: 1px solid #888780; padding: 6px 8px; text-align: center;
+  }
+  table.rot th { background: #F0EFEA; font-weight: 700; }
+  table.rot td.label { text-align: left; background: #FAFAF7; }
+  table.rot td.d { background: #F2F7FC; }
+  table.rot td.e { background: #FBF1F1; }
+  .report footer.rfoot {
+    margin-top: 14px; font-size: 8pt; color: #888;
+    font-style: italic; text-align: center; line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+
+<header class="app">
+  <h1>GaitDigit — Rotações transversas</h1>
+  <button id="btn-reset">Reiniciar</button>
+</header>
+
+<main>
+
+  <!-- ============ STEP 1: LOAD ============ -->
+  <section id="step-load" class="step active">
+    <div class="load-card">
+      <h2>Carregar imagem do laudo</h2>
+      <p>Selecione uma foto ou screenshot contendo os 3 gráficos: <strong>Rotação Pélvica</strong>, <strong>Rotação do Quadril</strong> e <strong>Progressão do Pé</strong>.<br>Você vai calibrar o eixo Y e marcar 4 pontos em cada plot.</p>
+      <label class="file-btn">
+        <input type="file" id="file-input" accept="image/*,application/pdf">
+        Selecionar imagem ou PDF…
+      </label>
+      <div class="load-hint-small">PDF de várias páginas: você escolhe a página com os gráficos depois.</div>
+    </div>
+  </section>
+
+  <!-- ============ STEP 1b: PDF PAGE PICKER ============ -->
+  <section id="step-pdf" class="step">
+    <div class="plot-header">
+      <h2>Selecione a página do PDF</h2>
+      <button id="btn-pdf-cancel" class="zoom-controls" style="background:#fff;border:1px solid var(--border);padding:6px 10px;border-radius:5px;cursor:pointer">Trocar arquivo</button>
+    </div>
+    <p class="pdf-hint" id="pdf-hint">Carregando PDF…</p>
+    <div class="pdf-grid" id="pdf-grid"></div>
+  </section>
+
+  <!-- ============ STEP 2: PER-PLOT ============ -->
+  <section id="step-plot" class="step">
+    <div class="plot-header">
+      <h2 id="plot-title">Plot 1 de 3</h2>
+      <div class="plot-progress" id="plot-progress"></div>
+    </div>
+
+    <div class="instruction-bar" id="instruction"></div>
+
+    <div class="image-wrap image-fit" id="image-wrap">
+      <div style="position: relative; display: inline-block;">
+        <img id="src-img" alt="">
+        <svg id="overlay" class="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="zoom-controls">
+        <button id="btn-fit" title="Ajustar à largura">⤢</button>
+        <button id="btn-zoom-out" title="Diminuir">−</button>
+        <button id="btn-zoom-in" title="Aumentar">+</button>
+      </div>
+      <span class="grow"></span>
+      <button id="btn-undo" class="danger">Desfazer</button>
+      <button id="btn-next" class="primary">Próximo</button>
+    </div>
+
+    <div class="y-inputs" id="y-inputs" style="display:none">
+      <div class="row">
+        <label>Y no topo da área do gráfico (graus):</label>
+        <input type="number" id="y-top" step="any">
+      </div>
+      <div class="row">
+        <label>Y embaixo da área do gráfico (graus):</label>
+        <input type="number" id="y-bottom" step="any">
+      </div>
+      <div class="presets" id="y-presets"></div>
+    </div>
+  </section>
+
+  <!-- ============ STEP 3: REPORT ============ -->
+  <section id="step-report" class="step">
+    <div class="report-actions">
+      <button id="btn-back" >← Voltar (refazer)</button>
+      <button id="btn-print" class="primary">Imprimir / Salvar PDF</button>
+    </div>
+
+    <div class="report" id="report">
+      <div class="rhead">
+        <h1>GaitRotation — Rotações transversas</h1>
+        <div class="date" id="report-date"></div>
+      </div>
+      <div class="legend">
+        <div class="item"><span class="swatch" style="background:#A32D2D"></span><span style="color:#A32D2D">Esquerdo</span></div>
+        <div class="item"><span class="swatch" style="background:#185FA5"></span><span style="color:#185FA5">Direito</span></div>
+      </div>
+      <div class="subtitle">Vista superior — direção de progressão para cima</div>
+      <div class="sticks">
+        <div class="stick-cell">
+          <h3>Início do apoio simples</h3>
+          <svg id="stick-start" viewBox="0 0 320 280" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+      <h2 class="tt">Ângulos transversos (°)</h2>
+      <div class="table-wrap">
+        <table class="rot">
+          <thead>
+            <tr>
+              <th style="text-align:left">Segmento / ângulo</th>
+              <th>Direito</th><th>Esquerdo</th>
+            </tr>
+          </thead>
+          <tbody id="rot-tbody"></tbody>
+        </table>
+      </div>
+      <footer class="rfoot">
+        Convenção Plug-in Gait: positivo = interno (pelve anterior daquele lado / RI do quadril / toe-in).
+        Pé rel. quadril = FPA − (Pelve + Quadril).
+        <br>
+        Valores digitalizados a partir de imagem — precisão sujeita à qualidade da fonte.
+      </footer>
+    </div>
+  </section>
+
+</main>
+
+<script>
+"use strict";
+
+// ============================================================
+// CONFIG DOS 3 PLOTS
+// ============================================================
+const PLOTS = [
+  { key: "pelvis", label: "Rotação Pélvica",   presets: [[-40, 40], [-30, 30], [-20, 20]] },
+  { key: "hip",    label: "Rotação do Quadril", presets: [[-30, 40], [-40, 40], [-20, 30]] },
+  { key: "fpa",    label: "Progressão do Pé",   presets: [[-50, 30], [-40, 40], [-30, 30]] },
+];
+
+// Fases do state machine, por plot:
+const PHASES = [
+  { id: "ytop_px",  title: "1/5 — Calibrar Y", instruction: "Toque no ponto mais alto da área do gráfico (na borda superior, junto ao eixo Y)." },
+  { id: "ybot_px",  title: "2/5 — Calibrar Y", instruction: "Agora toque no ponto mais baixo da área do gráfico (borda inferior, junto ao eixo Y)." },
+  { id: "yvalues",  title: "3/5 — Valores Y",  instruction: "Digite os valores em graus correspondentes aos dois pontos que você marcou (ou use um preset)." },
+  { id: "p_R_start",title: "4/5 — Curva D",    instruction: "Toque na curva <b>AZUL</b> no <b>início do apoio simples</b> direito (primeiro tique azul no topo do gráfico).", side: "R", instant: "start", color: "blue" },
+  { id: "p_L_start",title: "5/5 — Curva E",    instruction: "Toque na curva <b>VERMELHA</b> no <b>início do apoio simples</b> esquerdo (primeiro tique vermelho).", side: "L", instant: "start", color: "red" },
+];
+
+// ============================================================
+// STATE
+// ============================================================
+const state = {
+  img: null,
+  imgData: null,          // ImageData para color-snap (criado on-load)
+  imgNaturalW: 0,
+  imgNaturalH: 0,
+  zoom: 1,                // multiplicador relativo a "fit"
+  plots: {},              // por key: { ytop_px, ybot_px, yTop, yBottom, points: {R_start, R_mean, L_start, L_mean} }
+  plotIdx: 0,
+  phaseIdx: 0,
+};
+
+for (const p of PLOTS) {
+  state.plots[p.key] = {
+    ytop_px: null, ybot_px: null,
+    yTop: null, yBottom: null,
+    points: { R_start: null, L_start: null },
+  };
+}
+
+// ============================================================
+// DOM REFS
+// ============================================================
+const $ = id => document.getElementById(id);
+const els = {
+  stepLoad: $("step-load"),
+  stepPdf: $("step-pdf"),
+  stepPlot: $("step-plot"),
+  stepReport: $("step-report"),
+  pdfGrid: $("pdf-grid"),
+  pdfHint: $("pdf-hint"),
+  btnPdfCancel: $("btn-pdf-cancel"),
+  fileInput: $("file-input"),
+  imgWrap: $("image-wrap"),
+  img: $("src-img"),
+  overlay: $("overlay"),
+  plotTitle: $("plot-title"),
+  plotProgress: $("plot-progress"),
+  instruction: $("instruction"),
+  btnUndo: $("btn-undo"),
+  btnNext: $("btn-next"),
+  btnFit: $("btn-fit"),
+  btnZoomIn: $("btn-zoom-in"),
+  btnZoomOut: $("btn-zoom-out"),
+  yInputs: $("y-inputs"),
+  yTop: $("y-top"),
+  yBottom: $("y-bottom"),
+  yPresets: $("y-presets"),
+  btnReset: $("btn-reset"),
+  btnBack: $("btn-back"),
+  btnPrint: $("btn-print"),
+  reportDate: $("report-date"),
+  stickStart: $("stick-start"),
+  rotTbody: $("rot-tbody"),
+};
+
+// ============================================================
+// IMAGE LOADING / COLOR-SNAP DATA
+// ============================================================
+els.fileInput.addEventListener("change", async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (isPdf) {
+    await handlePdf(file);
+  } else {
+    await loadImage(URL.createObjectURL(file));
+  }
+});
+
+// ============================================================
+// PDF HANDLING (PDF.js)
+// ============================================================
+let currentPdf = null;
+
+async function handlePdf(file) {
+  try {
+    await window.pdfJsReady;
+  } catch (err) {
+    alert("Não foi possível carregar o suporte a PDF (precisa de internet na primeira vez): " + err.message);
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    currentPdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  } catch (err) {
+    alert("Erro ao abrir o PDF: " + err.message);
+    return;
+  }
+  if (currentPdf.numPages === 1) {
+    await selectPdfPage(1);
+  } else {
+    els.stepLoad.classList.remove("active");
+    els.stepPdf.classList.add("active");
+    els.pdfHint.textContent = `${currentPdf.numPages} páginas — toque na que contém os 3 gráficos transversos.`;
+    els.pdfGrid.innerHTML = "";
+    for (let n = 1; n <= currentPdf.numPages; n++) {
+      const card = document.createElement("div");
+      card.className = "pdf-page-card";
+      const cv = document.createElement("canvas");
+      const lbl = document.createElement("span");
+      lbl.textContent = `Página ${n}`;
+      card.appendChild(cv);
+      card.appendChild(lbl);
+      card.addEventListener("click", () => selectPdfPage(n));
+      els.pdfGrid.appendChild(card);
+      // Render thumbnail async (não bloqueia o loop)
+      renderPdfThumbnail(n, cv);
+    }
+  }
+}
+
+async function renderPdfThumbnail(pageNum, canvas) {
+  try {
+    const page = await currentPdf.getPage(pageNum);
+    const viewport = page.getViewport({ scale: 0.5 });
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+  } catch (err) {
+    console.warn("thumbnail falhou pág", pageNum, err);
+  }
+}
+
+async function selectPdfPage(pageNum) {
+  const overlay = document.createElement("div");
+  overlay.className = "pdf-render-overlay";
+  overlay.textContent = `Renderizando página ${pageNum}…`;
+  document.body.appendChild(overlay);
+  try {
+    const page = await currentPdf.getPage(pageNum);
+    // 2x scale dá ~190 DPI numa A4 — bom para digitalização
+    const viewport = page.getViewport({ scale: 2.0 });
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    const blob = await new Promise(r => canvas.toBlob(r, "image/png"));
+    const url = URL.createObjectURL(blob);
+    els.stepPdf.classList.remove("active");
+    await loadImage(url);
+  } catch (err) {
+    alert("Falha ao renderizar a página: " + err.message);
+  } finally {
+    overlay.remove();
+  }
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      state.img = img;
+      state.imgNaturalW = img.naturalWidth;
+      state.imgNaturalH = img.naturalHeight;
+      // Cria ImageData pra color-snap
+      const cv = document.createElement("canvas");
+      cv.width = img.naturalWidth;
+      cv.height = img.naturalHeight;
+      const ctx = cv.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      try {
+        state.imgData = ctx.getImageData(0, 0, cv.width, cv.height);
+      } catch (err) {
+        // CORS / tainted canvas — caímos sem snap
+        state.imgData = null;
+        console.warn("color-snap indisponível:", err);
+      }
+      els.img.src = url;
+      els.img.onload = () => {
+        startPlot(0);
+        resolve();
+      };
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+// ============================================================
+// COORDS: mapeamento DOM-click → pixel do source-img
+// ============================================================
+function clickToImagePx(evt) {
+  const rect = els.img.getBoundingClientRect();
+  const cx = (evt.touches ? evt.touches[0].clientX : evt.clientX);
+  const cy = (evt.touches ? evt.touches[0].clientY : evt.clientY);
+  const xRel = (cx - rect.left) / rect.width;
+  const yRel = (cy - rect.top) / rect.height;
+  return {
+    x: Math.round(xRel * state.imgNaturalW),
+    y: Math.round(yRel * state.imgNaturalH),
+  };
+}
+
+// ============================================================
+// COLOR-SNAP
+// ============================================================
+const SNAP_RADIUS_PCT = 0.025;  // 2.5% da menor dimensão do source
+function snapToColor(pt, colorName) {
+  if (!state.imgData) return pt;
+  const w = state.imgData.width, h = state.imgData.height;
+  const radius = Math.max(8, Math.round(Math.min(w, h) * SNAP_RADIUS_PCT));
+  let best = null, bestDist = Infinity;
+  const x0 = Math.max(0, pt.x - radius), x1 = Math.min(w - 1, pt.x + radius);
+  const y0 = Math.max(0, pt.y - radius), y1 = Math.min(h - 1, pt.y + radius);
+  const data = state.imgData.data;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * w + x) * 4;
+      const r = data[i], g = data[i+1], b = data[i+2];
+      let match = false;
+      if (colorName === "blue") {
+        // Azul: B alto, R baixo, G baixo-médio. Tolerante a tons azul Vicon (#185FA5) e azul saturado.
+        match = (b > 90) && (b > r + 25) && (b > g + 10);
+      } else if (colorName === "red") {
+        // Vermelho: R alto, B baixo, G baixo. Tolerante a tom Vicon (#A32D2D) e vermelho saturado.
+        match = (r > 90) && (r > b + 25) && (r > g + 10);
+      }
+      if (match) {
+        const dx = x - pt.x, dy = y - pt.y;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) { bestDist = d; best = { x, y }; }
+      }
+    }
+  }
+  return best || pt;
+}
+
+// ============================================================
+// OVERLAY RENDERING
+// ============================================================
+function updateOverlay() {
+  const ov = els.overlay;
+  // Tamanho visível bate com o img renderizado
+  const w = els.img.clientWidth, h = els.img.clientHeight;
+  ov.setAttribute("width", w);
+  ov.setAttribute("height", h);
+  ov.setAttribute("viewBox", `0 0 ${state.imgNaturalW} ${state.imgNaturalH}`);
+  while (ov.firstChild) ov.removeChild(ov.firstChild);
+
+  const plot = state.plots[currentPlotKey()];
+
+  // Linha horizontal de Y_top calibrado
+  if (plot.ytop_px) {
+    addLine(ov, 0, plot.ytop_px.y, state.imgNaturalW, plot.ytop_px.y, "#0a0", 1.5, 0.7, "4 4");
+    addCross(ov, plot.ytop_px.x, plot.ytop_px.y, "#0a0");
+  }
+  // Linha horizontal de Y_bottom calibrado
+  if (plot.ybot_px) {
+    addLine(ov, 0, plot.ybot_px.y, state.imgNaturalW, plot.ybot_px.y, "#0a0", 1.5, 0.7, "4 4");
+    addCross(ov, plot.ybot_px.x, plot.ybot_px.y, "#0a0");
+  }
+  // Pontos das curvas (1 por lado)
+  const colors = { R_start: "#185FA5", L_start: "#A32D2D" };
+  const labels = { R_start: "D", L_start: "E" };
+  for (const k of Object.keys(plot.points)) {
+    const pt = plot.points[k];
+    if (!pt) continue;
+    addCircle(ov, pt.x, pt.y, colors[k], 1.5, labels[k]);
+  }
+}
+
+function addLine(ov, x1, y1, x2, y2, color, w, opacity, dash) {
+  const ln = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  ln.setAttribute("x1", x1); ln.setAttribute("y1", y1);
+  ln.setAttribute("x2", x2); ln.setAttribute("y2", y2);
+  ln.setAttribute("stroke", color);
+  ln.setAttribute("stroke-width", w);
+  ln.setAttribute("opacity", opacity);
+  if (dash) ln.setAttribute("stroke-dasharray", dash);
+  ov.appendChild(ln);
+}
+function addCross(ov, x, y, color) {
+  const s = Math.max(6, state.imgNaturalW * 0.008);
+  addLine(ov, x - s, y, x + s, y, color, 2, 1, "");
+  addLine(ov, x, y - s, x, y + s, color, 2, 1, "");
+}
+function addCircle(ov, x, y, color, w, label) {
+  const r = Math.max(6, state.imgNaturalW * 0.008);
+  const ns = "http://www.w3.org/2000/svg";
+  const c = document.createElementNS(ns, "circle");
+  c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", r);
+  c.setAttribute("fill", "none"); c.setAttribute("stroke", color);
+  c.setAttribute("stroke-width", w * 2);
+  ov.appendChild(c);
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("r", w);
+  dot.setAttribute("fill", color);
+  ov.appendChild(dot);
+  if (label) {
+    const t = document.createElementNS(ns, "text");
+    t.setAttribute("x", x + r + 2);
+    t.setAttribute("y", y - r - 2);
+    t.setAttribute("font-size", Math.max(10, state.imgNaturalW * 0.012));
+    t.setAttribute("fill", color);
+    t.setAttribute("font-weight", "bold");
+    t.textContent = label;
+    ov.appendChild(t);
+  }
+}
+
+// ============================================================
+// STATE MACHINE
+// ============================================================
+function currentPlot() { return PLOTS[state.plotIdx]; }
+function currentPlotKey() { return PLOTS[state.plotIdx].key; }
+function currentPhase() { return PHASES[state.phaseIdx]; }
+
+function startPlot(idx) {
+  state.plotIdx = idx;
+  state.phaseIdx = 0;
+  els.stepLoad.classList.remove("active");
+  els.stepReport.classList.remove("active");
+  els.stepPlot.classList.add("active");
+  renderPhase();
+  // Aguarda layout pra calcular overlay
+  requestAnimationFrame(() => requestAnimationFrame(updateOverlay));
+}
+
+function renderPhase() {
+  const plot = currentPlot();
+  const phase = currentPhase();
+  els.plotTitle.textContent = `Plot ${state.plotIdx + 1} de 3: ${plot.label}`;
+  els.plotProgress.textContent = phase.title;
+  els.instruction.innerHTML = phase.instruction;
+
+  // y-inputs visíveis só na fase yvalues
+  if (phase.id === "yvalues") {
+    showYInputs();
+  } else {
+    els.yInputs.style.display = "none";
+  }
+  // Habilita Next dependendo da fase
+  updateNextButton();
+  updateOverlay();
+}
+
+function showYInputs() {
+  const plot = currentPlot();
+  const st = state.plots[plot.key];
+  els.yInputs.style.display = "block";
+  els.yTop.value = (st.yTop != null) ? st.yTop : "";
+  els.yBottom.value = (st.yBottom != null) ? st.yBottom : "";
+  // Presets
+  els.yPresets.innerHTML = "";
+  plot.presets.forEach(([yb, yt]) => {
+    const btn = document.createElement("button");
+    btn.textContent = `${yb} a +${yt > 0 ? yt : Math.abs(yt)}`;
+    if (yt < 0) btn.textContent = `${yb} a ${yt}`;
+    btn.onclick = () => {
+      els.yTop.value = yt;
+      els.yBottom.value = yb;
+      onYInputChange();
+    };
+    els.yPresets.appendChild(btn);
+  });
+}
+
+function onYInputChange() {
+  const plot = currentPlot();
+  const st = state.plots[plot.key];
+  const t = parseFloat(els.yTop.value), b = parseFloat(els.yBottom.value);
+  st.yTop = isFinite(t) ? t : null;
+  st.yBottom = isFinite(b) ? b : null;
+  updateNextButton();
+}
+els.yTop.addEventListener("input", onYInputChange);
+els.yBottom.addEventListener("input", onYInputChange);
+
+function updateNextButton() {
+  const phase = currentPhase();
+  const plot = currentPlot();
+  const st = state.plots[plot.key];
+  let ok = false;
+  switch (phase.id) {
+    case "ytop_px":   ok = !!st.ytop_px; break;
+    case "ybot_px":   ok = !!st.ybot_px; break;
+    case "yvalues":   ok = (st.yTop != null && st.yBottom != null && st.yTop !== st.yBottom); break;
+    case "p_R_start": ok = !!st.points.R_start; break;
+    case "p_L_start": ok = !!st.points.L_start; break;
+  }
+  els.btnNext.disabled = !ok;
+  els.btnNext.textContent = (state.phaseIdx === PHASES.length - 1)
+    ? (state.plotIdx === PLOTS.length - 1 ? "Ver relatório" : "Próximo plot →")
+    : "Próximo";
+}
+
+function nextPhase() {
+  if (els.btnNext.disabled) return;
+  if (state.phaseIdx === PHASES.length - 1) {
+    // último plot? → relatório
+    if (state.plotIdx === PLOTS.length - 1) {
+      showReport();
+    } else {
+      startPlot(state.plotIdx + 1);
+    }
+  } else {
+    state.phaseIdx += 1;
+    renderPhase();
+  }
+}
+
+function undoPhase() {
+  const plot = currentPlot();
+  const phase = currentPhase();
+  const st = state.plots[plot.key];
+  switch (phase.id) {
+    case "ytop_px":   st.ytop_px = null; break;
+    case "ybot_px":   st.ybot_px = null; break;
+    case "yvalues":   els.yTop.value = ""; els.yBottom.value = ""; st.yTop = null; st.yBottom = null; break;
+    case "p_R_start": st.points.R_start = null; break;
+    case "p_L_start": st.points.L_start = null; break;
+  }
+  // Volta uma fase se já tinha avançado
+  if (state.phaseIdx > 0) state.phaseIdx -= 1;
+  renderPhase();
+}
+
+els.btnNext.addEventListener("click", nextPhase);
+els.btnUndo.addEventListener("click", undoPhase);
+
+// ============================================================
+// IMAGE TAP HANDLER
+// ============================================================
+function handleImageTap(evt) {
+  evt.preventDefault();
+  if (!state.img) return;
+  const phase = currentPhase();
+  if (phase.id === "yvalues") return;  // nada a marcar nessa fase
+
+  const raw = clickToImagePx(evt);
+  let pt = raw;
+  // Color-snap nas fases de medida de curva
+  if (phase.color) {
+    pt = snapToColor(raw, phase.color);
+  }
+
+  const st = state.plots[currentPlotKey()];
+  switch (phase.id) {
+    case "ytop_px":   st.ytop_px = pt; break;
+    case "ybot_px":   st.ybot_px = pt; break;
+    case "p_R_start": st.points.R_start = pt; break;
+    case "p_L_start": st.points.L_start = pt; break;
+  }
+  updateOverlay();
+  updateNextButton();
+}
+
+els.img.addEventListener("click", handleImageTap);
+// Toque longo desabilitado (deixa apenas tap padrão)
+
+// ============================================================
+// ZOOM
+// ============================================================
+function setFit() {
+  els.imgWrap.classList.add("image-fit");
+  els.img.style.width = "";
+  els.img.style.maxWidth = "100%";
+  state.zoom = 1;
+  requestAnimationFrame(updateOverlay);
+}
+function setZoomDelta(factor) {
+  els.imgWrap.classList.remove("image-fit");
+  state.zoom = Math.max(0.5, Math.min(8, state.zoom * factor));
+  els.img.style.maxWidth = "none";
+  els.img.style.width = (state.imgNaturalW * state.zoom * (els.imgWrap.clientWidth / state.imgNaturalW)) + "px";
+  // Acima é equivalente a clientWidth × zoom; o fator clientWidth/natural mantém o "fit" como zoom=1.
+  requestAnimationFrame(updateOverlay);
+}
+els.btnFit.addEventListener("click", setFit);
+els.btnZoomIn.addEventListener("click", () => setZoomDelta(1.5));
+els.btnZoomOut.addEventListener("click", () => setZoomDelta(1 / 1.5));
+window.addEventListener("resize", () => requestAnimationFrame(updateOverlay));
+
+// ============================================================
+// REPORT GENERATION
+// ============================================================
+function pxToDeg(plotKey, pt) {
+  const st = state.plots[plotKey];
+  if (!st.ytop_px || !st.ybot_px || st.yTop == null || st.yBottom == null) return NaN;
+  const yTopPx = st.ytop_px.y, yBotPx = st.ybot_px.y;
+  if (yTopPx === yBotPx) return NaN;
+  const frac = (pt.y - yTopPx) / (yBotPx - yTopPx);  // 0 no topo, 1 embaixo
+  return st.yTop + frac * (st.yBottom - st.yTop);
+}
+
+function valuesFromState() {
+  const out = { R: {}, L: {} };
+  for (const plot of PLOTS) {
+    const st = state.plots[plot.key];
+    out.R[plot.key] = pxToDeg(plot.key, st.points.R_start || { y: NaN });
+    out.L[plot.key] = pxToDeg(plot.key, st.points.L_start || { y: NaN });
+  }
+  return out;
+}
+
+// ---------- Stick figure (transcrito do gait_rotation.py) ----------
+const HALF_PELVIS = 1.28, FEMUR_LEN = 1.60, FOOT_LEN = 0.88;
+const SVG_W = 320, SVG_H = 280, CX = 160, CY = 230, SCALE = 60;
+function toPx(p) { return [CX + p[0] * SCALE, CY - p[1] * SCALE]; }
+function endpoint(start, angleDeg, side, length, forwardSegment) {
+  const a = angleDeg * Math.PI / 180;
+  let dx, dy;
+  if (forwardSegment) {
+    if (side === "R") { dx = -length * Math.sin(a); dy = length * Math.cos(a); }
+    else              { dx =  length * Math.sin(a); dy = length * Math.cos(a); }
+  } else {
+    if (side === "R") { dx =  length * Math.cos(a); dy = length * Math.sin(a); }
+    else              { dx = -length * Math.cos(a); dy = length * Math.sin(a); }
+  }
+  return [start[0] + dx, start[1] + dy];
+}
+function svgEl(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+function drawStick(svg, vR, vL) {
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const GRAY = "#888780", BLUE = "#185FA5", RED = "#A32D2D";
+
+  const top = toPx([0, 2.6]), bot = toPx([0, -0.05]);
+  svg.appendChild(svgEl("line", {
+    x1: top[0], y1: top[1], x2: bot[0], y2: bot[1],
+    stroke: GRAY, "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0.5,
+  }));
+  const o = toPx([0, 0]);
+  svg.appendChild(svgEl("circle", { cx: o[0], cy: o[1], r: 3, fill: GRAY }));
+  const lbl = svgEl("text", { x: o[0], y: o[1] + 18, "text-anchor": "middle",
+    "font-size": 11, fill: GRAY, "font-family": "inherit" });
+  lbl.textContent = "Pelve"; svg.appendChild(lbl);
+
+  for (const [side, v, color] of [["R", vR, BLUE], ["L", vL, RED]]) {
+    if (!Number.isFinite(v.pelvis) || !Number.isFinite(v.hip) || !Number.isFinite(v.fpa)) continue;
+    const femurLab = v.pelvis + v.hip;
+    const hipPt  = endpoint([0, 0],     v.pelvis,  side, HALF_PELVIS, false);
+    const kneePt = endpoint(hipPt,      femurLab,  side, FEMUR_LEN,   true);
+    const toePt  = endpoint(kneePt,     v.fpa,     side, FOOT_LEN,    true);
+    const oPx = toPx([0, 0]), hPx = toPx(hipPt), kPx = toPx(kneePt), tPx = toPx(toePt);
+    for (const [a, b] of [[oPx, hPx], [hPx, kPx], [kPx, tPx]]) {
+      svg.appendChild(svgEl("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1],
+        stroke: color, "stroke-width": 3, "stroke-linecap": "round" }));
+    }
+    svg.appendChild(svgEl("circle", { cx: hPx[0], cy: hPx[1], r: 3, fill: color }));
+    svg.appendChild(svgEl("circle", { cx: kPx[0], cy: kPx[1], r: 2.5, fill: color }));
+    const sign = side === "R" ? 1 : -1;
+    const anchor = side === "R" ? "start" : "end";
+    const mF = [(hPx[0] + kPx[0]) / 2, (hPx[1] + kPx[1]) / 2];
+    const mt = [(kPx[0] + tPx[0]) / 2, (kPx[1] + tPx[1]) / 2];
+    const lblF = svgEl("text", { x: mF[0] + sign * 12, y: mF[1] + 4, "text-anchor": anchor,
+      "font-size": 10, fill: color }); lblF.textContent = "Quadril"; svg.appendChild(lblF);
+    const lblT = svgEl("text", { x: mt[0] + sign * 12, y: mt[1] + 4, "text-anchor": anchor,
+      "font-size": 10, fill: color }); lblT.textContent = "Pé"; svg.appendChild(lblT);
+  }
+}
+function fmtNum(v) {
+  if (!Number.isFinite(v)) return "—";
+  const s = v > 0 ? "+" : "";
+  return s + v.toFixed(1);
+}
+function buildTable(V) {
+  const tb = els.rotTbody; tb.innerHTML = "";
+  const R = V.R, L = V.L;
+  const fhR = R.fpa - (R.pelvis + R.hip);
+  const fhL = L.fpa - (L.pelvis + L.hip);
+  const rows = [
+    ["Pelve", R.pelvis, L.pelvis],
+    ["Quadril (rel. pelve)", R.hip, L.hip],
+    ["Pé rel. quadril (deriv.)", fhR, fhL],
+    ["FPA (rel. laboratório)", R.fpa, L.fpa],
+  ];
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const td0 = document.createElement("td"); td0.className = "label"; td0.textContent = r[0]; tr.appendChild(td0);
+    for (let i = 1; i <= 2; i++) {
+      const td = document.createElement("td");
+      td.className = (i === 1) ? "d" : "e";
+      td.textContent = fmtNum(r[i]);
+      tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  }
+}
+
+function showReport() {
+  const V = valuesFromState();
+  drawStick(els.stickStart, V.R, V.L);
+  buildTable(V);
+  const d = new Date(), pad = n => String(n).padStart(2, "0");
+  els.reportDate.textContent = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  els.stepLoad.classList.remove("active");
+  els.stepPlot.classList.remove("active");
+  els.stepReport.classList.add("active");
+}
+
+els.btnBack.addEventListener("click", () => {
+  els.stepReport.classList.remove("active");
+  els.stepPlot.classList.add("active");
+  state.plotIdx = PLOTS.length - 1;
+  state.phaseIdx = PHASES.length - 1;
+  renderPhase();
+});
+
+els.btnPrint.addEventListener("click", () => window.print());
+
+els.btnReset.addEventListener("click", () => {
+  if (!confirm("Reiniciar tudo? Você vai perder os pontos digitalizados.")) return;
+  doReset();
+});
+
+els.btnPdfCancel.addEventListener("click", () => {
+  currentPdf = null;
+  els.stepPdf.classList.remove("active");
+  els.stepLoad.classList.add("active");
+  els.fileInput.value = "";
+});
+
+function doReset() {
+  state.img = null; state.imgData = null; state.imgNaturalW = state.imgNaturalH = 0;
+  state.plotIdx = 0; state.phaseIdx = 0;
+  for (const p of PLOTS) {
+    state.plots[p.key] = {
+      ytop_px: null, ybot_px: null, yTop: null, yBottom: null,
+      points: { R_start: null, L_start: null },
+    };
+  }
+  currentPdf = null;
+  els.fileInput.value = "";
+  els.img.src = "";
+  els.stepReport.classList.remove("active");
+  els.stepPlot.classList.remove("active");
+  els.stepPdf.classList.remove("active");
+  els.stepLoad.classList.add("active");
+}
+
+</script>
+
+</body>
+</html>
