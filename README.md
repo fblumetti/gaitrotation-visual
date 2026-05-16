@@ -1,3 +1,5 @@
+<p align="center"><img src="icon-192.png" width="120" alt=""></p>
+
 # GaitRotation Visual
 
 App web para digitalizar manualmente os ângulos do plano transverso a partir de uma imagem ou PDF de relatório de análise de marcha (Vicon Polygon, LEME/Einstein, BTS, etc.), e gerar um relatório A4 com stick figure em vista superior e tabela das rotações.
